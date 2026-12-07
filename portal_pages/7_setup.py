@@ -10,6 +10,7 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from auth import require_login, require_admin
+from modules.market_pricing_view import render_market_pricing
 from modules.price_development import PRICE_FIELDS, build_price_development, export_price_development_csv
 from modules.price_sheet import create_price_sheet_pdf
 from portal_access import get_database_client, uses_supabase_auth
@@ -421,6 +422,8 @@ else:
         "dobb_high": dobb_high,
         "pris_morgenmad": breakfast_price,
     }
+
+    render_market_pricing(st, selected_price_season, dobb_high + 2 * breakfast_price)
 
     st.subheader("Prisudvikling år for år")
     development = build_price_development(
