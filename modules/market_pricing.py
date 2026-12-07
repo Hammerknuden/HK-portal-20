@@ -1,12 +1,25 @@
 from decimal import Decimal, ROUND_HALF_UP
 from io import BytesIO
 from statistics import mean
+from urllib.parse import urlencode
 from xml.sax.saxutils import escape
 
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+
+
+BOOKING_SLUGS = {
+    "Pension Sandbogaard": "pension-sandbogaard",
+    "Badepensionat Sandloppen": "badepensionat-sandloppen",
+    "Hotel Sandvig Havn": "sandvig-havn-allinge",
+    "Langebjerg Pension & Spisested": "pension-langebjerg",
+    "KokkenBerg Restaurant & Hotel": "kokkenberg",
+    "Pension Holmegaard": "pension-holmegaard",
+    "The Falcon Hotel": "the-falcon-allinge",
+    "Hotel & Restaurant Nordlandet": "nordlandet",
+}
 
 
 COMPETITORS = (
@@ -16,17 +29,35 @@ COMPETITORS = (
     ("Hotel Hammersø", 1380, True, "Listepris fra 4. juli. Én nat koster 1.570 kr., hvis den tilbydes.", "https://hotel-hammersoe.dk/da/hotel/vaerelser/dobbeltvaerelse-landside"),
     ("Langebjerg Pension & Spisested", None, False, "Juli-pris afklares ved booking.", "https://langebjerg.dk/vaerelserne/"),
     ("KokkenBerg Restaurant & Hotel", None, False, "Juli-pris afklares ved booking.", "https://kokkenberg.dk/book-ophold/"),
-    ("Pension Holmegaard", None, False, "Juli-pris og morgenmadsvilkår afklares ved booking.", "https://www.booking.com/hotel/dk/pension-holmegaard.da.html"),
+    ("Pension Holmegaard", None, False, "Juli-pris og morgenmadsvilkår afklares ved booking.", ""),
     ("The Falcon Hotel", None, False, "Juli-pris med morgenmad afklares ved booking.", "https://www.thefalconhotel.dk/da/vaerelser"),
     ("Hotel & Restaurant Nordlandet", None, False, "Dobbeltværelse med morgenmad. Juli-pris afklares ved booking.", "https://hotelnordlandet.com/da/rooms/"),
 )
 
 
+def booking_url(name, checkin, checkout):
+    params = {
+        "checkin": checkin, "checkout": checkout, "group_adults": 2,
+        "group_children": 0, "no_rooms": 1, "selected_currency": "DKK",
+    }
+    if slug := BOOKING_SLUGS.get(name):
+        return f"https://www.booking.com/hotel/dk/{slug}.da.html?{urlencode(params)}"
+    params["ss"] = f"{name}, Allinge-Sandvig"
+    return f"https://www.booking.com/searchresults.da.html?{urlencode(params)}"
+
+
+def selected_market_price(row):
+    if not row["Medregn"]:
+        return None, ""
+    for source in ("Booking.com", "Egen prisliste"):
+        price = row[source]
+        if price is not None and price > 0:
+            return price, source
+    return None, ""
+
+
 def market_price_summary(rows, premium):
-    prices = [
-        row["Pris"] for row in rows
-        if row["Medregn"] and row["Pris"] is not None and row["Pris"] > 0
-    ]
+    prices = [price for row in rows if (price := selected_market_price(row)[0]) is not None]
     if not prices:
         return 0, None, None
     average = mean(Decimal(str(price)) for price in prices)
@@ -41,7 +72,7 @@ def format_kr(amount):
     return f"{amount:,}".replace(",", ".") + " kr."
 
 
-def create_market_price_pdf(rows, premium, season, own_price=None):
+def create_market_price_pdf(rows, premium, season, own_price=None, checkin=None):
     count, average, suggestion = market_price_summary(rows, premium)
     buffer = BytesIO()
     document = SimpleDocTemplate(buffer, pagesize=A4, title=f"Prisliste for Sandvig | Juli {season}")
@@ -52,6 +83,8 @@ def create_market_price_pdf(rows, premium, season, own_price=None):
         Paragraph("Dobbeltværelse til to med eget bad og morgenmad. Priser pr. værelse pr. nat.", body),
         Spacer(1, 12),
     ]
+    if checkin:
+        story.append(Paragraph(f"Booking.com: pris for én nat med ankomst {checkin:%d.%m.%Y}.", body))
     if own_price is not None:
         story.append(Paragraph(f"Hammerknudens pris inkl. morgenmad: {format_kr(own_price)}", body))
     if count:
@@ -64,18 +97,18 @@ def create_market_price_pdf(rows, premium, season, own_price=None):
         story.append(Paragraph("Vælg mindst én pris for at beregne et prisforslag.", body))
     story.append(Spacer(1, 12))
 
-    data = [["Overnatningssted", "Pris", "Medregnet", "Prisgrundlag"]]
+    data = [["Overnatningssted", "Booking.com", "Egen prisliste", "Kilde medregnet"]]
     for row in rows:
-        price = row["Pris"]
-        has_price = price is not None and price > 0
-        name, url = escape(row["Overnatningssted"]), escape(row["Kilde"])
-        data.append([
-            Paragraph(f'<link href="{url}" color="#23584e">{name}</link>', body),
-            format_kr(price) if has_price else "Mangler",
-            "Ja" if has_price and row["Medregn"] else "",
-            Paragraph(escape(row["Prisgrundlag"]), body),
-        ])
-    table = Table(data, colWidths=[145, 66, 66, document.width - 277], repeatRows=1)
+        name = escape(row["Overnatningssted"])
+        entries = [Paragraph(name, body)]
+        for source, link_key in (("Booking.com", "Booking-link"), ("Egen prisliste", "Hotel-link")):
+            price, link = row[source], row.get(link_key)
+            label = format_kr(price) if price is not None and price > 0 else "Mangler"
+            if link:
+                label = f'<link href="{escape(link)}" color="#23584e">{label}</link>'
+            entries.append(Paragraph(label, body))
+        data.append([*entries, selected_market_price(row)[1]])
+    table = Table(data, colWidths=[145, 77, 78, document.width - 300], repeatRows=1)
     table.setStyle(TableStyle([
         ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#eef4f1")),
         ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
@@ -89,8 +122,8 @@ def create_market_price_pdf(rows, premium, season, own_price=None):
         table,
         Spacer(1, 12),
         Paragraph(
-            "Standardværdierne er offentliggjorte listepriser og fra-priser. "
-            "Stednavnene linker til kilderne. Lokalt prisgrundlag indsamlet i december 2026.",
+            "Der medregnes højst én pris pr. hotel. Booking.com bruges først, og hotellets "
+            "egen pris bruges, hvis Booking.com-feltet er tomt. Prisfelterne linker til kilderne.",
             body,
         ),
     ])

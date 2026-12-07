@@ -423,7 +423,7 @@ else:
         "pris_morgenmad": breakfast_price,
     }
 
-    render_market_pricing(st, selected_price_season, dobb_high + 2 * breakfast_price)
+    render_market_pricing(st, selected_price_season, dobb_high + 2 * breakfast_price, supabase)
 
     st.subheader("Prisudvikling år for år")
     development = build_price_development(
