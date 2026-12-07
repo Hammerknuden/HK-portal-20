@@ -99,9 +99,19 @@ def get_database_client(allow_booking_comment=False, allow_timeline_test=False, 
                         fields = {
                             "enk_low", "enk_high", "dobb_low", "dobb_high",
                             "pris_morgenmad", "start_season", "end_season",
-                            "market_pricing",
                         }
                         if isinstance(data, dict) and data and set(data) <= fields:
+                            return
+                    except (ValueError, UnicodeError):
+                        pass
+                if request.url.path == "/rest/v1/market_price_comparisons" and request.method in ("POST", "PATCH"):
+                    import json
+                    try:
+                        data = json.loads(request.content)
+                        fields = {"market_pricing"}
+                        if request.method == "POST":
+                            fields.add("season")
+                        if isinstance(data, dict) and set(data) == fields:
                             return
                     except (ValueError, UnicodeError):
                         pass

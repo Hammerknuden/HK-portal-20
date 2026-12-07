@@ -147,7 +147,8 @@ class TestPortalAccess(unittest.TestCase):
         import json
         allowed = [("PATCH", "high_season", {"enk_low": 650}),
                    ("PATCH", "high_season", {"start_season": "2027-06-01", "end_season": "2027-09-01"}),
-                   ("PATCH", "high_season", {"market_pricing": {"checkin": "2027-07-17"}}),
+                   ("POST", "market_price_comparisons", {"season": 2027, "market_pricing": {}}),
+                   ("PATCH", "market_price_comparisons", {"market_pricing": {"checkin": "2027-07-17"}}),
                    ("POST", "Events", {"event": "Test"}),
                    ("PATCH", "Events", {"event": "Updated"}),
                    ("DELETE", "Events", {}),
@@ -176,6 +177,9 @@ class TestPortalAccess(unittest.TestCase):
         hook = self.httpx.Client.call_args.kwargs["event_hooks"]["request"][0]
         for method, endpoint, payload in (
             ("PATCH", "high_season", {"enk_low": 650, "pace_archived": True}),
+            ("PATCH", "high_season", {"market_pricing": {}}),
+            ("PATCH", "market_price_comparisons", {"season": 2027, "market_pricing": {}}),
+            ("DELETE", "market_price_comparisons", {}),
             ("POST", "high_season", {"season": 2027}),
             ("DELETE", "high_season", {}),
             ("PATCH", "historie_new", {"season": 2027}),

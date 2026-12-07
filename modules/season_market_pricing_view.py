@@ -16,12 +16,13 @@ from modules.season_market_pricing import (
 
 def render_market_pricing(st, season, own_price, supabase):
     with st.expander(f"Prissammenligning i Sandvig · juli {season}"):
-        season_query = supabase.table("high_season")
+        table_name = "market_price_comparisons"
         try:
-            saved = (
-                season_query.select("market_pricing").eq("season", season).single().execute()
-                .data["market_pricing"]
+            records = (
+                supabase.table(table_name).select("market_pricing")
+                .eq("season", season).execute().data
             )
+            saved = records[0]["market_pricing"] if records else None
         except Exception:
             st.warning("Sæsonens prissammenligning kunne ikke hentes. Gemning er midlertidigt slået fra.")
             can_save, saved = False, None
@@ -137,12 +138,16 @@ def render_market_pricing(st, season, own_price, supabase):
                 "premium": premium,
                 "updated_at": datetime.now(timezone.utc).isoformat(),
             }
-            update = supabase.table("high_season").update({"market_pricing": payload}).eq("season", season)
-            if updated_at:
-                update = update.eq("market_pricing->>updated_at", updated_at)
-            else:
-                update = update.is_("market_pricing", "null")
             try:
+                table = supabase.table(table_name)
+                if saved is None:
+                    update = table.insert({"season": season, "market_pricing": payload})
+                else:
+                    update = table.update({"market_pricing": payload}).eq("season", season)
+                    if updated_at:
+                        update = update.eq("market_pricing->>updated_at", updated_at)
+                    else:
+                        update = update.is_("market_pricing->>updated_at", "null")
                 result = update.execute()
             except Exception:
                 st.error("Gemningen kunne ikke bekræftes. Genindlæs Setup og kontrollér priserne.")
