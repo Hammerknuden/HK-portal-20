@@ -147,6 +147,7 @@ class TestPortalAccess(unittest.TestCase):
         import json
         allowed = [("PATCH", "high_season", {"enk_low": 650}),
                    ("PATCH", "high_season", {"start_season": "2027-06-01", "end_season": "2027-09-01"}),
+                   ("PATCH", "high_season", {"market_pricing": {"checkin": "2027-07-17"}}),
                    ("POST", "Events", {"event": "Test"}),
                    ("PATCH", "Events", {"event": "Updated"}),
                    ("DELETE", "Events", {}),
