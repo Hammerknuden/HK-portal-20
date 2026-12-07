@@ -2,7 +2,7 @@ from datetime import date, datetime, timedelta, timezone
 
 import pandas as pd
 
-from modules.market_pricing import (
+from modules.season_market_pricing import (
     COMPETITORS,
     booking_url,
     create_market_price_pdf,
