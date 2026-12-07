@@ -1,3 +1,4 @@
+from datetime import timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from io import BytesIO
 from statistics import mean
@@ -9,6 +10,16 @@ from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
+
+STAY_NIGHTS = 4
+STAY_SOURCES = ("Booking.com", "Direkte booking")
+
+DIRECT_BOOKING_URLS = {
+    "Pension Sandbogaard": "https://sandbogaard.dk/booking/",
+    "Langebjerg Pension & Spisested": "https://booking.octopuspms.com/RoomBook?Code=aa091dc6-adef-4936-a29a-aacfcb2e7831",
+    "The Falcon Hotel": "https://book.thefalconhotel.dk/da/accommodation/list",
+    "Hotel & Restaurant Nordlandet": "https://hotelnordlandet.com/da/booking/",
+}
 
 BOOKING_SLUGS = {
     "Pension Sandbogaard": "pension-sandbogaard",
@@ -49,10 +60,11 @@ def booking_url(name, checkin, checkout):
 def selected_market_price(row):
     if not row["Medregn"]:
         return None, ""
-    for source in ("Booking.com", "Egen prisliste"):
+    for source in (*STAY_SOURCES, "Egen prisliste"):
         price = row[source]
         if price is not None and price > 0:
-            return price, source
+            price = Decimal(str(price))
+            return (price / STAY_NIGHTS if source in STAY_SOURCES else price), source
     return None, ""
 
 
@@ -67,9 +79,9 @@ def market_price_summary(rows, premium):
     return len(prices), average, int(units * 50)
 
 
-def format_kr(amount):
-    amount = Decimal(str(amount)).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
-    return f"{amount:,}".replace(",", ".") + " kr."
+def format_kr(amount, decimals=0):
+    amount = Decimal(str(amount)).quantize(Decimal(1).scaleb(-decimals), rounding=ROUND_HALF_UP)
+    return f"{amount:,.{decimals}f}".translate(str.maketrans(",.", ".,")) + " kr."
 
 
 def create_market_price_pdf(rows, premium, season, own_price=None, checkin=None):
@@ -84,7 +96,8 @@ def create_market_price_pdf(rows, premium, season, own_price=None, checkin=None)
         Spacer(1, 12),
     ]
     if checkin:
-        story.append(Paragraph(f"Booking.com: pris for én nat med ankomst {checkin:%d.%m.%Y}.", body))
+        checkout = checkin + timedelta(days=STAY_NIGHTS)
+        story.append(Paragraph(f"Ophold {checkin:%d.%m.%Y} til {checkout:%d.%m.%Y} ({STAY_NIGHTS} nætter).", body))
     if own_price is not None:
         story.append(Paragraph(f"Hammerknudens pris inkl. morgenmad: {format_kr(own_price)}", body))
     if count:
@@ -97,18 +110,25 @@ def create_market_price_pdf(rows, premium, season, own_price=None, checkin=None)
         story.append(Paragraph("Vælg mindst én pris for at beregne et prisforslag.", body))
     story.append(Spacer(1, 12))
 
-    data = [["Overnatningssted", "Booking.com", "Egen prisliste", "Kilde medregnet"]]
+    data = [[Paragraph(f"<b>{label}</b>", body) for label in (
+        "Overnatningssted", "Booking.com<br/>4 nætter", "Direkte<br/>4 nætter",
+        "Prisliste<br/>pr. nat", "Medregnet<br/>pr. nat",
+    )]]
     for row in rows:
         name = escape(row["Overnatningssted"])
         entries = [Paragraph(name, body)]
-        for source, link_key in (("Booking.com", "Booking-link"), ("Egen prisliste", "Hotel-link")):
+        for source, link_key in (
+            ("Booking.com", "Booking-link"), ("Direkte booking", "Direkte link"), ("Egen prisliste", "Hotel-link")
+        ):
             price, link = row[source], row.get(link_key)
             label = format_kr(price) if price is not None and price > 0 else "Mangler"
             if link:
                 label = f'<link href="{escape(link)}" color="#23584e">{label}</link>'
             entries.append(Paragraph(label, body))
-        data.append([*entries, selected_market_price(row)[1]])
-    table = Table(data, colWidths=[145, 77, 78, document.width - 300], repeatRows=1)
+        price, source = selected_market_price(row)
+        used = f"{format_kr(price, 2)}<br/>{source}" if price is not None else ""
+        data.append([*entries, Paragraph(used, body)])
+    table = Table(data, colWidths=[140, 70, 67, 65, document.width - 342], repeatRows=1)
     table.setStyle(TableStyle([
         ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#eef4f1")),
         ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
@@ -122,8 +142,8 @@ def create_market_price_pdf(rows, premium, season, own_price=None, checkin=None)
         table,
         Spacer(1, 12),
         Paragraph(
-            "Der medregnes højst én pris pr. hotel. Booking.com bruges først, og hotellets "
-            "egen pris bruges, hvis Booking.com-feltet er tomt. Prisfelterne linker til kilderne.",
+            "Opholdets total deles med fire. For hvert markeret hotel bruges Booking.com først, "
+            "derefter direkte booking og til sidst hotellets pris pr. nat fra prislisten.",
             body,
         ),
     ])

@@ -4,6 +4,9 @@ import pandas as pd
 
 from modules.season_market_pricing import (
     COMPETITORS,
+    DIRECT_BOOKING_URLS,
+    STAY_NIGHTS,
+    STAY_SOURCES,
     booking_url,
     create_market_price_pdf,
     format_kr,
@@ -27,7 +30,7 @@ def render_market_pricing(st, season, own_price, supabase):
         settings = saved or {}
         saved_checkin = date.fromisoformat(settings.get("checkin", f"{season}-07-17"))
         checkin = st.date_input(
-            "Ankomst for Booking.com (én nat)",
+            "Ankomst for prissammenligning (fire nætter)",
             value=saved_checkin,
             min_value=date(season, 7, 1),
             max_value=date(season, 7, 31),
@@ -35,14 +38,16 @@ def render_market_pricing(st, season, own_price, supabase):
             key=f"market_checkin_{season}",
         )
         day = checkin.isoformat()
-        checkout = (checkin + timedelta(days=1)).isoformat()
-        booking_by_day = settings.get("booking_prices", {})
-        booking_prices = booking_by_day.get(day, {})
+        departure = checkin + timedelta(days=STAY_NIGHTS)
+        checkout = departure.isoformat()
+        totals_by_day = settings.get("four_night_totals", {})
+        stay_totals = totals_by_day.get(day, {})
         hotel_prices = settings.get("hotel_prices", {})
         included_hotels = settings.get("included", {})
         st.caption(
-            "Åbn kilderne og indtast totalprisen i kr. for to voksne med eget bad og morgenmad. "
-            "Booking.com-priser gemmes pr. ankomstdato. Hotellets egen prisliste gemmes for sæsonen."
+            f"Sammenlign {checkin:%d.%m.%Y} til {departure:%d.%m.%Y}. Indtast totalprisen "
+            "for fire nætter for to voksne med eget bad og morgenmad. Vælg samme datoer på hotellets side. "
+            "Egen prisliste angives pr. nat."
         )
         if season == 2027:
             st.caption("Startværdierne i Egen prisliste er offentliggjorte priser indsamlet i december 2026.")
@@ -51,33 +56,50 @@ def render_market_pricing(st, season, own_price, supabase):
         defaults = pd.DataFrame([
             {
                 "Overnatningssted": name,
-                "Booking.com": booking_prices.get(name),
+                "Booking.com": stay_totals.get("Booking.com", {}).get(name),
+                "Direkte booking": stay_totals.get("Direkte booking", {}).get(name),
                 "Egen prisliste": hotel_prices.get(name, price if season == 2027 else None),
                 "Medregn": included_hotels.get(name, included if season == 2027 else False),
                 "Booking-link": booking_url(name, day, checkout),
                 "Hotel-link": url or None,
+                "Direkte link": DIRECT_BOOKING_URLS.get(name) or url or None,
                 "Prisgrundlag": note,
             }
             for name, price, included, note, url in COMPETITORS
-        ]).astype({"Booking.com": "float64", "Egen prisliste": "float64"})
+        ]).astype({source: "float64" for source in (*STAY_SOURCES, "Egen prisliste")})
         edited = st.data_editor(
             defaults,
-            key=f"market_prices_{day}_{updated_at}",
+            key=f"market_four_nights_{day}_{updated_at}",
             hide_index=True,
             width="stretch",
-            disabled=["Overnatningssted", "Prisgrundlag", "Booking-link", "Hotel-link"],
+            disabled=["Overnatningssted", "Prisgrundlag", "Booking-link", "Direkte link", "Hotel-link"],
             column_config={
                 "Booking.com": st.column_config.NumberColumn(
-                    "Booking.com", min_value=1, step=1, format="%d kr."
+                    "Booking.com · total", min_value=0.01, step=0.01, format="%.2f kr."
+                ),
+                "Direkte booking": st.column_config.NumberColumn(
+                    "Direkte booking · total", min_value=0.01, step=0.01, format="%.2f kr."
                 ),
                 "Egen prisliste": st.column_config.NumberColumn(
-                    "Egen prisliste", min_value=1, step=1, format="%d kr."
+                    "Egen prisliste · pr. nat", min_value=0.01, step=0.01, format="%.2f kr."
                 ),
                 "Booking-link": st.column_config.LinkColumn("Booking.com-opslag", display_text="Se dato"),
-                "Hotel-link": st.column_config.LinkColumn("Hotellets hjemmeside", display_text="Se hotel"),
+                "Direkte link": st.column_config.LinkColumn("Hotellets booking", display_text="Åbn hotel"),
+                "Hotel-link": st.column_config.LinkColumn("Prisliste eller hotelinfo", display_text="Se kilde"),
             },
         )
         rows = edited.astype(object).where(edited.notna(), None).to_dict("records")
+        if edited[list(STAY_SOURCES)].notna().any().any():
+            per_night = edited[["Overnatningssted", *STAY_SOURCES]].copy()
+            per_night[list(STAY_SOURCES)] /= STAY_NIGHTS
+            st.dataframe(
+                per_night.dropna(subset=list(STAY_SOURCES), how="all"),
+                hide_index=True,
+                column_config={
+                    source: st.column_config.NumberColumn(f"{source} · pr. nat", format="%.2f kr.")
+                    for source in STAY_SOURCES
+                },
+            )
         premium = st.number_input(
             "Tillæg for Hammerknudens faciliteter (kr.)",
             min_value=0,
@@ -93,18 +115,22 @@ def render_market_pricing(st, season, own_price, supabase):
             proposal.metric("Forslag pr. nat", format_kr(suggestion))
             current.metric("Hammerknudens pris inkl. morgenmad", format_kr(own_price))
             st.caption(
-                "Én pris pr. markeret hotel. Booking.com bruges først, og hotellets egen pris bruges, "
-                "hvis Booking.com-feltet er tomt. Forslaget afrundes til nærmeste 50 kr. efter tillæg."
+                "Én pris pr. markeret hotel. Booking.com bruges først, derefter direkte booking "
+                "og til sidst hotellets prisliste. Forslaget afrundes til nærmeste 50 kr. efter tillæg."
             )
         else:
             st.info("Indtast og markér mindst én pris for at beregne et prisforslag.")
 
         if st.button("Gem opdaterede konkurrentpriser", key=f"market_save_{season}", disabled=not can_save):
             payload = {
+                **settings,
                 "checkin": day,
-                "booking_prices": {
-                    **booking_by_day,
-                    day: {row["Overnatningssted"]: row["Booking.com"] for row in rows},
+                "four_night_totals": {
+                    **totals_by_day,
+                    day: {
+                        source: {row["Overnatningssted"]: row[source] for row in rows}
+                        for source in STAY_SOURCES
+                    },
                 },
                 "hotel_prices": {row["Overnatningssted"]: row["Egen prisliste"] for row in rows},
                 "included": {row["Overnatningssted"]: row["Medregn"] for row in rows},
