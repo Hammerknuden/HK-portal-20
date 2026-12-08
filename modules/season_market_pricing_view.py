@@ -90,6 +90,9 @@ def render_market_pricing(st, season, own_price, supabase):
             },
         )
         rows = edited.astype(object).where(edited.notna(), None).to_dict("records")
+        if season == 2027:
+            for row, (_, price, _, _, _) in zip(rows, COMPETITORS):
+                row["Oprindelig listepris"] = price
         if edited[list(STAY_SOURCES)].notna().any().any():
             per_night = edited[["Overnatningssted", *STAY_SOURCES]].copy()
             per_night[list(STAY_SOURCES)] /= STAY_NIGHTS
@@ -160,7 +163,7 @@ def render_market_pricing(st, season, own_price, supabase):
 
         st.download_button(
             "Hent prissammenligning (PDF)",
-            data=create_market_price_pdf(rows, premium, season, own_price, checkin),
+            data=create_market_price_pdf(rows, season, checkin),
             file_name=f"prissammenligning_sandvig_juli_{season}.pdf",
             mime="application/pdf",
         )

@@ -84,8 +84,8 @@ def format_kr(amount, decimals=0):
     return f"{amount:,.{decimals}f}".translate(str.maketrans(",.", ".,")) + " kr."
 
 
-def create_market_price_pdf(rows, premium, season, own_price=None, checkin=None):
-    count, average, suggestion = market_price_summary(rows, premium)
+def create_market_price_pdf(rows, season, checkin=None):
+    prices = [price for row in rows if (price := selected_market_price(row)[0]) is not None]
     buffer = BytesIO()
     document = SimpleDocTemplate(buffer, pagesize=A4, title=f"Prisliste for Sandvig | Juli {season}")
     styles = getSampleStyleSheet()
@@ -93,59 +93,48 @@ def create_market_price_pdf(rows, premium, season, own_price=None, checkin=None)
     story = [
         Paragraph(f"Prisliste for Sandvig | Juli {season}", styles["Title"]),
         Paragraph("Dobbeltværelse til to med eget bad og morgenmad. Priser pr. værelse pr. nat.", body),
-        Spacer(1, 12),
     ]
     if checkin:
         checkout = checkin + timedelta(days=STAY_NIGHTS)
         story.append(Paragraph(f"Ophold {checkin:%d.%m.%Y} til {checkout:%d.%m.%Y} ({STAY_NIGHTS} nætter).", body))
-    if own_price is not None:
-        story.append(Paragraph(f"Hammerknudens pris inkl. morgenmad: {format_kr(own_price)}", body))
-    if count:
-        story.extend([
-            Paragraph(f"Gennemsnit af {count} valgte priser: {format_kr(average)}", body),
-            Paragraph(f"<b>Forslag til Hammerknuden: {format_kr(suggestion)} pr. nat.</b> "
-                      f"Gennemsnit + {format_kr(premium)}, afrundet til nærmeste 50 kr.", body),
-        ])
-    else:
-        story.append(Paragraph("Vælg mindst én pris for at beregne et prisforslag.", body))
     story.append(Spacer(1, 12))
 
     data = [[Paragraph(f"<b>{label}</b>", body) for label in (
-        "Overnatningssted", "Booking.com<br/>4 nætter", "Direkte<br/>4 nætter",
-        "Prisliste<br/>pr. nat", "Medregnet<br/>pr. nat",
+        "Overnatningssted", "Booking.com<br/>Pr. nat · 4 nætter", "Egen hjemmeside<br/>Pr. nat", "Kommentar",
     )]]
     for row in rows:
-        name = escape(row["Overnatningssted"])
-        entries = [Paragraph(name, body)]
-        for source, link_key in (
-            ("Booking.com", "Booking-link"), ("Direkte booking", "Direkte link"), ("Egen prisliste", "Hotel-link")
-        ):
-            price, link = row[source], row.get(link_key)
-            label = format_kr(price) if price is not None and price > 0 else "Mangler"
-            if link:
-                label = f'<link href="{escape(link)}" color="#23584e">{label}</link>'
-            entries.append(Paragraph(label, body))
-        price, source = selected_market_price(row)
-        used = f"{format_kr(price, 2)}<br/>{source}" if price is not None else ""
-        data.append([*entries, Paragraph(used, body)])
-    table = Table(data, colWidths=[140, 70, 67, 65, document.width - 342], repeatRows=1)
+        booking_total, direct_total = (row[source] for source in STAY_SOURCES)
+        booking = Decimal(str(booking_total)) / STAY_NIGHTS if booking_total else None
+        website = row["Egen prisliste"]
+        comment = row.get("Prisgrundlag", "")
+        if direct_total:
+            website = Decimal(str(direct_total)) / STAY_NIGHTS
+            comment = ""
+        elif website:
+            comment = "Listepris." + (f" {comment}" if row.get("Oprindelig listepris") == website else "")
+        elif booking:
+            comment = "Ingen direkte pris registreret."
+        data.append([
+            Paragraph(escape(row["Overnatningssted"]), body),
+            format_kr(booking, 2) if booking is not None else "-",
+            format_kr(website, 2) if website is not None else "-",
+            Paragraph(escape(comment), body),
+        ])
+    table = Table(data, colWidths=[125, 86, 103, document.width - 314], repeatRows=1)
     table.setStyle(TableStyle([
         ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#eef4f1")),
         ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
         ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("ALIGN", (1, 1), (2, -1), "RIGHT"),
         ("LEFTPADDING", (0, 0), (-1, -1), 8),
         ("TOPPADDING", (0, 0), (-1, -1), 7),
         ("BOTTOMPADDING", (0, 0), (-1, -1), 7),
         ("LINEBELOW", (0, 0), (-1, -1), 0.4, colors.lightgrey),
     ]))
-    story.extend([
-        table,
-        Spacer(1, 12),
-        Paragraph(
-            "Opholdets total deles med fire. For hvert markeret hotel bruges Booking.com først, "
-            "derefter direkte booking og til sidst hotellets pris pr. nat fra prislisten.",
-            body,
-        ),
-    ])
+    summary = (
+        f"Gennemsnit af {len(prices)} valgte udbydere: {format_kr(mean(prices), 2)} pr. nat."
+        if prices else "Ingen valgte udbydere med en registreret pris."
+    )
+    story.extend([table, Spacer(1, 12), Paragraph(f"<b>{summary}</b>", body)])
     document.build(story)
     return buffer.getvalue()
