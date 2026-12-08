@@ -13,6 +13,7 @@ from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, Tabl
 
 STAY_NIGHTS = 4
 STAY_SOURCES = ("Booking.com", "Direkte booking")
+DIRECT_TOTAL_FIELD = "Direkte pris er for 4 nætter"
 
 DIRECT_BOOKING_URLS = {
     "Pension Sandbogaard": "https://sandbogaard.dk/booking/",
@@ -57,14 +58,23 @@ def booking_url(name, checkin, checkout):
     return f"https://www.booking.com/searchresults.da.html?{urlencode(params)}"
 
 
+def nightly_price(row, source):
+    amount = row[source]
+    if amount is None or not amount > 0:
+        return None
+    price = Decimal(str(amount))
+    is_total = source == "Booking.com" or (
+        source == "Direkte booking" and row.get(DIRECT_TOTAL_FIELD, True)
+    )
+    return price / STAY_NIGHTS if is_total else price
+
+
 def selected_market_price(row):
     if not row["Medregn"]:
         return None, ""
     for source in (*STAY_SOURCES, "Egen prisliste"):
-        price = row[source]
-        if price is not None and price > 0:
-            price = Decimal(str(price))
-            return (price / STAY_NIGHTS if source in STAY_SOURCES else price), source
+        if (price := nightly_price(row, source)) is not None:
+            return price, source
     return None, ""
 
 
@@ -103,16 +113,15 @@ def create_market_price_pdf(rows, season, checkin=None):
         "Overnatningssted", "Booking.com<br/>Pris pr. nat", "Hotellets hjemmeside<br/>Pris pr. nat", "Kommentar",
     )]]
     for row in rows:
-        booking_total, direct_total = (row[source] for source in STAY_SOURCES)
-        booking = Decimal(str(booking_total)) / STAY_NIGHTS if booking_total else None
-        website = row["Egen prisliste"]
+        booking = nightly_price(row, "Booking.com")
+        website = nightly_price(row, "Direkte booking")
         comment = row.get("Prisgrundlag", "")
-        if direct_total:
-            website = Decimal(str(direct_total)) / STAY_NIGHTS
+        if website is not None:
             comment = ""
-        elif website:
-            comment = "Listepris." + (f" {comment}" if row.get("Oprindelig listepris") == website else "")
-        elif booking:
+        elif (website := nightly_price(row, "Egen prisliste")) is not None:
+            initial = row.get("Oprindelig listepris")
+            comment = "Listepris pr. nat." + (f" {comment}" if initial == website else "")
+        elif booking is not None:
             comment = "Ingen direkte pris registreret."
         data.append([
             Paragraph(escape(row["Overnatningssted"]), body),

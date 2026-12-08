@@ -5,12 +5,14 @@ import pandas as pd
 from modules.season_market_pricing import (
     COMPETITORS,
     DIRECT_BOOKING_URLS,
+    DIRECT_TOTAL_FIELD,
     STAY_NIGHTS,
     STAY_SOURCES,
     booking_url,
     create_market_price_pdf,
     format_kr,
     market_price_summary,
+    nightly_price,
 )
 
 
@@ -46,9 +48,9 @@ def render_market_pricing(st, season, own_price, supabase):
         hotel_prices = settings.get("hotel_prices", {})
         included_hotels = settings.get("included", {})
         st.caption(
-            f"Sammenlign {checkin:%d.%m.%Y} til {departure:%d.%m.%Y}. Indtast totalprisen "
-            "for fire nætter for to voksne med eget bad og morgenmad. Vælg samme datoer på hotellets side. "
-            "Egen prisliste angives pr. nat."
+            f"Sammenlign {checkin:%d.%m.%Y} til {departure:%d.%m.%Y} for to voksne med eget bad og morgenmad. "
+            "Indtast Booking.com som total for fire nætter. Ved direkte booking kan du indtaste en natpris "
+            "eller markere, at beløbet dækker alle fire nætter."
         )
         if season == 2027:
             st.caption("Startværdierne i Egen prisliste er offentliggjorte priser indsamlet i december 2026.")
@@ -59,6 +61,9 @@ def render_market_pricing(st, season, own_price, supabase):
                 "Overnatningssted": name,
                 "Booking.com": stay_totals.get("Booking.com", {}).get(name),
                 "Direkte booking": stay_totals.get("Direkte booking", {}).get(name),
+                DIRECT_TOTAL_FIELD: stay_totals.get(DIRECT_TOTAL_FIELD, {}).get(
+                    name, stay_totals.get("Direkte booking", {}).get(name) is not None
+                ),
                 "Egen prisliste": hotel_prices.get(name, price if season == 2027 else None),
                 "Medregn": included_hotels.get(name, included if season == 2027 else False),
                 "Booking-link": booking_url(name, day, checkout),
@@ -79,10 +84,14 @@ def render_market_pricing(st, season, own_price, supabase):
                     "Booking.com · total", min_value=0.01, step=0.01, format="%.2f kr."
                 ),
                 "Direkte booking": st.column_config.NumberColumn(
-                    "Direkte booking · total", min_value=0.01, step=0.01, format="%.2f kr."
+                    "Direkte booking · pris", min_value=0.01, step=0.01, format="%.2f kr.",
+                ),
+                DIRECT_TOTAL_FIELD: st.column_config.CheckboxColumn(
+                    DIRECT_TOTAL_FIELD, help="Fjern fluebenet, hvis beløbet allerede er pr. nat."
                 ),
                 "Egen prisliste": st.column_config.NumberColumn(
-                    "Egen prisliste · pr. nat", min_value=0.01, step=0.01, format="%.2f kr."
+                    "Egen prisliste · pr. nat", min_value=0.01, step=0.01, format="%.2f kr.",
+                    help="Indtast hotellets annoncerede pris for én nat. Beløbet bruges direkte.",
                 ),
                 "Booking-link": st.column_config.LinkColumn("Booking.com-opslag", display_text="Se dato"),
                 "Direkte link": st.column_config.LinkColumn("Hotellets booking", display_text="Åbn hotel"),
@@ -94,8 +103,13 @@ def render_market_pricing(st, season, own_price, supabase):
             for row, (_, price, _, _, _) in zip(rows, COMPETITORS):
                 row["Oprindelig listepris"] = price
         if edited[list(STAY_SOURCES)].notna().any().any():
-            per_night = edited[["Overnatningssted", *STAY_SOURCES]].copy()
-            per_night[list(STAY_SOURCES)] /= STAY_NIGHTS
+            per_night = pd.DataFrame([
+                {"Overnatningssted": row["Overnatningssted"], **{
+                    source: float(price) if (price := nightly_price(row, source)) is not None else None
+                    for source in STAY_SOURCES
+                }}
+                for row in rows
+            ]).astype({source: "float64" for source in STAY_SOURCES})
             st.dataframe(
                 per_night.dropna(subset=list(STAY_SOURCES), how="all"),
                 hide_index=True,
@@ -133,7 +147,7 @@ def render_market_pricing(st, season, own_price, supabase):
                     **totals_by_day,
                     day: {
                         source: {row["Overnatningssted"]: row[source] for row in rows}
-                        for source in STAY_SOURCES
+                        for source in (*STAY_SOURCES, DIRECT_TOTAL_FIELD)
                     },
                 },
                 "hotel_prices": {row["Overnatningssted"]: row["Egen prisliste"] for row in rows},
