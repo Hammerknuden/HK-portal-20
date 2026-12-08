@@ -96,11 +96,11 @@ def create_market_price_pdf(rows, season, checkin=None):
     ]
     if checkin:
         checkout = checkin + timedelta(days=STAY_NIGHTS)
-        story.append(Paragraph(f"Ophold {checkin:%d.%m.%Y} til {checkout:%d.%m.%Y} ({STAY_NIGHTS} nætter).", body))
+        story.append(Paragraph(f"Sammenligningsperiode {checkin:%d.%m.%Y} til {checkout:%d.%m.%Y}.", body))
     story.append(Spacer(1, 12))
 
     data = [[Paragraph(f"<b>{label}</b>", body) for label in (
-        "Overnatningssted", "Booking.com<br/>Pr. nat · 4 nætter", "Egen hjemmeside<br/>Pr. nat", "Kommentar",
+        "Overnatningssted", "Booking.com<br/>Pris pr. nat", "Hotellets hjemmeside<br/>Pris pr. nat", "Kommentar",
     )]]
     for row in rows:
         booking_total, direct_total = (row[source] for source in STAY_SOURCES)
@@ -120,7 +120,7 @@ def create_market_price_pdf(rows, season, checkin=None):
             format_kr(website, 2) if website is not None else "-",
             Paragraph(escape(comment), body),
         ])
-    table = Table(data, colWidths=[125, 86, 103, document.width - 314], repeatRows=1)
+    table = Table(data, colWidths=[125, 86, 118, document.width - 329], repeatRows=1)
     table.setStyle(TableStyle([
         ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#eef4f1")),
         ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
