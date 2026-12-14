@@ -3,6 +3,8 @@
 import pandas as pd
 import streamlit as st
 from dotenv import load_dotenv
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 from auth import require_login
 from modules.calendar_view import build_calendar, prepare_bookings
@@ -152,6 +154,23 @@ with reset_column:
               on_click=cancel_room_moves)
 with save_column:
     save_clicked = st.button("Gem flytning", disabled=not st.session_state[moves_key] and not pending)
+with st.expander("Sæson-PDF til bookingmappen"):
+    st.caption("A4 på langs, fire uger pr. side, med kørselsdato og klokkeslæt. "
+               "Hele den gemte bookingperiode medtages, inklusive private ophold og events. "
+               "Zoom på skærmen ændrer ikke udskriften.")
+    if st.session_state[moves_key] or pending or optimizer_pending:
+        st.info("Gem eller nulstil flytninger, og afklar eventuelle igangværende gemninger, før PDF'en dannes.")
+    if st.button("Opret sæson-PDF", disabled=bool(st.session_state[moves_key]) or pending or optimizer_pending):
+        from modules.calendar_pdf import create_calendar_pdf
+        generated_at = datetime.now(ZoneInfo("Europe/Copenhagen"))
+        try:
+            pdf_data = create_calendar_pdf(calendar_rows, events, season, generated_at=generated_at)
+        except Exception:
+            st.error("PDF'en kunne ikke dannes. Prøv igen eller genindlæs siden.")
+        else:
+            st.download_button("Download sæsonkalender (PDF)", data=pdf_data,
+                               file_name=f"Kalender_{season}_{generated_at:%Y%m%d_%H%M%S}.pdf",
+                               mime="application/pdf", on_click="ignore")
 if "calendar_move_error" in st.session_state:
     st.error(st.session_state.pop("calendar_move_error"))
 if st.session_state[moves_key]:
