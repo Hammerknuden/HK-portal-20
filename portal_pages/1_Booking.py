@@ -376,6 +376,22 @@ if mode == "✏️ Rediger booking":
         # - separat knap: Udfør bytte
 
 else:
+    web = st.selectbox(
+        "booking via web bc eller FM folkemøde ( ikke mulighed for enk rum)",
+        options=["web", "bc", "FM", "pvt"], key="new_booking_channel",
+    )
+    if web == "pvt":
+        from modules.calendar_private import load_private_stays, render_private_stays
+        if message := st.session_state.pop("calendar_saved_message", None):
+            st.success(message)
+        try:
+            private_stays = load_private_stays(supabase)
+        except Exception:
+            st.error("Private ophold kunne ikke hentes. Kontrollér forbindelsen og pvt SQL-opdateringen.")
+            st.stop()
+        render_private_stays(st, supabase, private_stays, int(year), expanded=True)
+        st.stop()
+
     now = st.date_input("booking dato")#, key='reservation_date')
 
     booking_number = st.text_input("booking_nummer ", key="reservation_number")
@@ -469,7 +485,7 @@ else:
 
     col1, col2, col3 = st.columns(3)
     with col1:
-        web = st.selectbox("booking via web bc eller FM folkemøde ( ikke mulighed for enk rum)", options=["web", "bc", "FM"])
+        st.caption(f"Bookingtype: {web}")
     with col2:
         ankomst = st.text_input("Angiv ankomsts tidspunkt hvis haves, kan ellers efterlades blankt ")
     with col3:

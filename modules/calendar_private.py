@@ -93,7 +93,7 @@ def delete_private_stay(client, original):
         raise ValueError("Opholdet er ændret eller allerede slettet. Genindlæs siden.")
 
 
-def render_private_stays(st, client, stays, season):
+def render_private_stays(st, client, stays, season, *, expanded=False):
     visible = stays.copy()
     if not visible.empty:
         visible = visible[(pd.to_datetime(visible.checkin_date) < pd.Timestamp(season + 1, 1, 1))
@@ -105,7 +105,7 @@ def render_private_stays(st, client, stays, season):
         st.session_state[selection_key] = clicked
     if st.session_state.get(selection_key) not in [None, *ids]:
         st.session_state.pop(selection_key, None)
-    with st.expander("Private ophold (pvt)", expanded=clicked in ids):
+    with st.expander("Private ophold (pvt)", expanded=expanded or clicked in ids):
         st.caption("Gul i kalenderen. Intet bookingnummer, ingen statistik eller gæstemails. Perioden reserverer værelset.")
         identity = st.selectbox("Privat ophold", [None, *ids], key=selection_key,
                                 format_func=lambda value: "Nyt privat ophold" if value is None else

@@ -12,6 +12,10 @@ Den viser ikke en ufuldstændig belægning som ledig plads.
 
 ## Brug
 
+På Booking-siden kan du vælge **pvt** i web-listen øverst under Ny booking.
+Så åbnes den private formular med værelse 6 som standard. Bookingnummer,
+prisberegning og gæstemails vises ikke i dette forløb.
+
 Under kalenderen findes **Private ophold (pvt)**. Vælg **Nyt privat ophold**,
 udfyld perioden og eventuelt navn og note. Værelse 6 er valgt som standard;
 værelse 1–7 kan vælges. Tryk **Gem privat ophold**.
