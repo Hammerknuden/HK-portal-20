@@ -5,6 +5,7 @@ from datetime import date
 import pandas as pd
 
 from common import exclude_cancelled_bookings
+from modules.calendar_private import check_private_overlap, load_private_stays
 
 
 def validate_timeline_edit(client, booking_id, payload):
@@ -14,6 +15,7 @@ def validate_timeline_edit(client, booking_id, payload):
         raise ValueError("Afrejse skal være efter ankomst.")
     if re.sub(r"[^a-z0-9]", "", payload.get("web", "").lower()) == "cansl":
         return
+    check_private_overlap(load_private_stays(client), int(payload["room_number"]), start, end)
 
     # Fetch all seasons and rooms: a cancellation can belong to another
     # row of the same booking, and stays can cross season boundaries.

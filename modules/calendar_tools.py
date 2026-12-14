@@ -9,6 +9,7 @@ from auth import is_admin, require_admin
 from common import exclude_cancelled_bookings
 from portal_access import uses_supabase_auth
 from modules.timeline_edit import validate_timeline_edit
+from modules.calendar_private import load_private_stays, check_private_overlap, with_private_occupancy
 from modules.level2_optimizer import analyze_improvements, can_swap_blocks
 from modules.room_swap import execute_room_swap
 from modules.optimizer_preview import select_plan, booking_today
@@ -78,6 +79,8 @@ def render_booking_creation(st, supabase, selected_season):
             else:
 
                 try:
+
+                    check_private_overlap(load_private_stays(supabase), int(room), start_date, end_date)
 
                     # Find eksisterende bookinger på samme værelse
                     existing = (
@@ -512,7 +515,7 @@ def render_calendar_optimizer(st, supabase, selected_season):
             if len(result.data) < 1000:
                 break
             offset += 1000
-        return pd.DataFrame(rows)
+        return with_private_occupancy(pd.DataFrame(rows), load_private_stays(supabase), optimizer=True)
 
 
     optimizer_rows = None

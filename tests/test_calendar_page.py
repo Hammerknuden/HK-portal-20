@@ -19,6 +19,13 @@ class CalendarPageTests(unittest.TestCase):
         self.stack.enter_context(patch("portal_access.get_database_client", return_value=self.client))
         self.stack.enter_context(patch("portal_access.uses_supabase_auth", return_value=False))
         self.stack.enter_context(patch("modules.calendar_tools.is_admin", return_value=False))
+        from modules.calendar_private import FIELDS
+        self.private_load = self.stack.enter_context(patch("modules.calendar_private.load_private_stays",
+                                                           return_value=pd.DataFrame(columns=FIELDS)))
+        self.stack.enter_context(patch("modules.timeline_edit.load_private_stays",
+                                      return_value=pd.DataFrame(columns=FIELDS)))
+        self.stack.enter_context(patch("modules.calendar_tools.load_private_stays",
+                                      return_value=pd.DataFrame(columns=FIELDS)))
         # AppTest has no browser frontend for custom components. Test page flow
         # with its renderer stubbed; real mounting has a separate smoke check.
         self.render = self.stack.enter_context(patch("modules.calendar_drag.render_drag_calendar"))
@@ -137,6 +144,32 @@ class CalendarPageTests(unittest.TestCase):
         self.assertEqual(len(app.get("plotly_chart")), 0)
         self.client.table.return_value.insert.assert_not_called()
         self.client.table.return_value.update.assert_not_called()
+
+    def test_private_form_defaults_to_room_six_without_booking_number(self):
+        app = self.clean_app()
+        room = next(item for item in app.selectbox if item.label == "Værelse")
+        self.assertEqual(room.value, 6)
+        self.assertTrue(any(button.label == "Gem privat ophold" for button in app.button))
+        self.client.table.return_value.insert.assert_not_called()
+
+    def test_private_click_opens_private_editor_and_keeps_booking_editor_separate(self):
+        self.private_load.return_value = pd.DataFrame([dict(
+            id=11, room_number=6, checkin_date="2027-06-01", checkout_date="2027-06-05",
+            name="Familien", notes="Sen ankomst", updated_at="2026-12-13T10:00:00+00:00")])
+        app = self.clean_app()
+        self.assertTrue(any(trace.marker.color == "#facc15" for trace in self.render.call_args.kwargs["figure"].data))
+        app.session_state["calendar_clicked_private"] = 11
+        app.run(timeout=30)
+        self.assertFalse(app.exception)
+        self.assertEqual(app.selectbox("calendar_private_selected").value, 11)
+        self.assertEqual(app.selectbox("calendar_admin_selected_booking").value, 1)
+        self.assertTrue(any(item.label == "Note" and item.value == "Sen ankomst" for item in app.text_area))
+
+    def test_missing_private_table_stops_calendar_rather_than_ignoring_occupancy(self):
+        self.private_load.side_effect = RuntimeError("missing table")
+        app = self.clean_app()
+        self.render.assert_not_called()
+        self.assertTrue(any("Private ophold kunne ikke hentes" in item.value for item in app.error))
 
     def test_calendar_click_selects_exact_room_and_manual_selection_remains(self):
         second = {**self.row, "id": 2, "room_number": 2, "movable": False}

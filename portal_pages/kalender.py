@@ -9,6 +9,7 @@ from modules.calendar_view import build_calendar, prepare_bookings
 from modules.calendar_drag import accept_move, preview_moves, render_drag_calendar
 from modules.calendar_save import active_rows, build_move_request, load_calendar_rows, save_move_request
 from modules.calendar_tools import render_booking_creation, render_booking_admin, render_calendar_optimizer
+from modules.calendar_private import load_private_stays, with_private_occupancy, render_private_stays
 from portal_access import get_database_client, uses_supabase_auth
 
 
@@ -47,6 +48,14 @@ except Exception:
     st.stop()
 
 try:
+    private_stays = load_private_stays(client)
+    calendar_rows = prepare_bookings(with_private_occupancy(bookings, private_stays), season)
+except Exception:
+    st.error("Private ophold kunne ikke hentes. Installér kalenderens pvt SQL-opdatering, "
+             "eller kontrollér forbindelsen. Kalenderen afventer den samlede belægning.")
+    st.stop()
+
+try:
     rows = client.table("Events").select("*").eq("season", season).execute().data
     events = pd.DataFrame(rows or [])
 except Exception:
@@ -57,7 +66,7 @@ st.write(f"Antal bookinger i sæson {season}:", len(bookings))
 st.subheader("Belægningsplan")
 st.caption(
     "Farver: web = grøn · bc = blå · FM = orange · Låst = rød (overstyrer typen) · "
-    "Øvrige = grå. Bookingnummeret bestemmer nuancen."
+    "Private ophold (pvt) = gul · Øvrige = grå. Bookingnummeret bestemmer nuancen."
 )
 zoom = st.checkbox("Zoom til fire uger", value=True, key="calendar_zoom_today",
                    help="Omkring dags dato i bookingperioden; ellers periodens første eller sidste fire uger.")
@@ -66,7 +75,7 @@ st.caption("Træk en booking direkte i kalenderen op eller ned til et andet vær
            "Datoerne er faste; røde, låste bookinger bliver stående. "
            "Zoom og tidslinjen nederst ændrer datovisningen. "
            "Gem flytninger kontrollerer overlap og låse.")
-if bookings.empty:
+if calendar_rows.empty:
     st.info("Ingen bookinger at vise i den valgte sæson.")
 moves_key = f"calendar_moves_{season}"
 sources_key = f"calendar_sources_{season}"
@@ -86,7 +95,7 @@ def cancel_room_moves():
     st.session_state["calendar_drag_revision"] = st.session_state.get("calendar_drag_revision", 0) + 1
 
 
-preview = preview_moves(bookings, st.session_state[moves_key])
+preview = preview_moves(calendar_rows, st.session_state[moves_key])
 figure = build_calendar(preview, events, season, zoom)
 # Preserve manual zoom during edits, but discard a viewport from an older
 # zoom policy or a different initial booking/date window.
@@ -102,7 +111,7 @@ def handle_room_move():
     if st.session_state.get("calendar_save_pending") or st.session_state.get("calendar_tools_optimizer_choice"):
         return
     try:
-        occupancy = active_rows(load_calendar_rows(client))
+        occupancy = active_rows(with_private_occupancy(load_calendar_rows(client), load_private_stays(client)))
         updated = accept_move(bookings, st.session_state[moves_key], request, occupancy=occupancy)
         identity = str(request["id"])
         if identity in updated and identity not in st.session_state[sources_key]:
@@ -120,7 +129,15 @@ def handle_room_move():
 
 
 def handle_booking_select():
-    st.session_state["calendar_clicked_booking"] = st.session_state[drag_key].select
+    request = st.session_state[drag_key].select
+    try:
+        identity = int(request["id"])
+    except (TypeError, KeyError, ValueError):
+        return
+    if identity < 0:
+        st.session_state["calendar_clicked_private"] = -identity
+    else:
+        st.session_state["calendar_clicked_booking"] = request
 
 
 render_drag_calendar(preview, *figure.layout.xaxis.range,
@@ -155,7 +172,7 @@ if save_clicked:
     try:
         writer = get_database_client(allow_booking_writes=True)
         if not pending:
-            request = build_move_request(load_calendar_rows(client),
+            request = build_move_request(with_private_occupancy(load_calendar_rows(client), load_private_stays(client)),
                                          st.session_state[sources_key],
                                          st.session_state[moves_key], season)
             st.session_state["calendar_save_request"] = request
@@ -213,6 +230,7 @@ else:
     writer = get_database_client(allow_booking_writes=True)
     optimizer_selected = bool(st.session_state.get("calendar_tools_optimizer_choice"))
     if not optimizer_selected:
+        render_private_stays(st, writer, private_stays, season)
         render_booking_creation(st, writer, season)
         render_booking_admin(st, writer, bookings)
     else:

@@ -23,6 +23,12 @@ def client_for(rows):
     return client
 
 
+@pytest.fixture(autouse=True)
+def empty_private_stays(monkeypatch):
+    import pandas as pd
+    monkeypatch.setattr("modules.timeline_edit.load_private_stays", lambda client: pd.DataFrame())
+
+
 def test_move_blocks_overlap_across_year_boundary():
     with pytest.raises(ValueError, match="booking 20"):
         validate_timeline_edit(client_for([booking()]), 1, payload())

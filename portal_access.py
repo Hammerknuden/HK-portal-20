@@ -146,6 +146,9 @@ def get_database_client(allow_booking_comment=False, allow_timeline_test=False, 
                     return
                 if request.method == "DELETE" and booking_admin:
                     return
+            if (allow_booking_writes and request.url.path == "/rest/v1/calendar_private_stays"
+                    and request.method in ("POST", "PATCH", "DELETE")):
+                return
             raise RuntimeError("Denne skrivehandling er ikke aktiveret for din adgang.")
 
     token = access_token(st.session_state)

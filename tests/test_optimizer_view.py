@@ -73,7 +73,7 @@ class FakeDatabase:
 
 class OptimizerViewTests(unittest.TestCase):
     def run_view(self, ui, database):
-        source = (Path(__file__).parents[1] / "pages" / "6_timeline.py").read_text(encoding="utf-8")
+        source = (Path(__file__).parents[1] / "portal_pages" / "6_timeline.py").read_text(encoding="utf-8")
         tree = ast.parse(source)
         start = next(i for i, node in enumerate(tree.body)
                      if isinstance(node, ast.Expr) and isinstance(node.value, ast.Call)

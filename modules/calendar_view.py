@@ -40,7 +40,7 @@ def build_calendar(bookings, events, season, zoom_today=False, today=None):
         end = min(end, frame.checkout_date.max())
         if end <= start:
             end = start + pd.Timedelta(days=1)
-        for field in ("web", "navn", "morgenmad", "movable"):
+        for field in ("web", "navn", "morgenmad", "movable", "comments"):
             if field not in frame:
                 frame[field] = None
         frame["booking_number"] = frame.booking_number.astype(str)
@@ -53,9 +53,13 @@ def build_calendar(bookings, events, season, zoom_today=False, today=None):
             custom_data=["calendar_id"],
             hover_data={"booking_color": False, "movable": True, "navn": True,
                         "morgenmad": True, "room_number": True, "web": True,
+                        "comments": True,
                         "checkin_date": "|%d-%m-%Y", "checkout_date": "|%d-%m-%Y"},
             color_discrete_map={color: color for color in frame.booking_color.unique()},
         )
+        for trace in fig.data:
+            if trace.marker.color == "#facc15":
+                trace.update(textfont_color="#422006")
     view_start, view_end = start, end
     if zoom_today:
         if today < start:

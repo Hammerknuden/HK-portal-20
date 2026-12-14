@@ -18,6 +18,8 @@ def booking_color(booking_number, booking_type, movable=True):
     shade = int.from_bytes(hashlib.sha256(number.encode()).digest(), "big") % 8
     lightness = 0.655 - shade * 0.045
     channel = str(booking_type).strip().lower()
+    if channel == "pvt":
+        return "#facc15"
     locked = str(movable).strip().lower() in {"false", "0", "0.0"}
     hue = 0 if locked else {"web": 135, "bc": 212, "fm": 28}.get(channel)
     saturation = 0.68 if hue is not None else 0

@@ -319,6 +319,22 @@ class TestPortalAccess(unittest.TestCase):
         get_user.return_value = {"id": "stranger"}
         with self.assertRaises(Stopped): self.access.get_database_client(allow_booking_writes=True)
 
+    @patch("testing.auth_client.AuthClient.get_user")
+    def test_private_stays_require_write_client(self, get_user):
+        self.configure_test()
+        get_user.return_value = {"id": "ordinary", "email": "user@example.com"}
+        for enabled in (False, True):
+            self.access.get_database_client(allow_booking_writes=enabled)
+            hook = self.httpx.Client.call_args.kwargs["event_hooks"]["request"][0]
+            for method in ("POST", "PATCH", "DELETE"):
+                request = Mock(method=method)
+                request.url.path = "/rest/v1/calendar_private_stays"
+                if enabled:
+                    hook(request)
+                else:
+                    with self.assertRaises(RuntimeError):
+                        hook(request)
+
 
 if __name__ == "__main__":
     unittest.main()
