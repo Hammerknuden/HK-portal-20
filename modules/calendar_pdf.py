@@ -1,17 +1,29 @@
 """Readable vector calendar for the booking binder, using saved occupancy only."""
 from datetime import datetime
 from io import BytesIO
+from pathlib import Path
+
+import reportlab
 from zoneinfo import ZoneInfo
 
 import pandas as pd
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.utils import simpleSplit
-from reportlab.pdfbase.pdfmetrics import stringWidth
+from reportlab.pdfbase.pdfmetrics import stringWidth, registerFont
+from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen import canvas
 
 from modules.calendar_view import ROOMS, prepare_bookings
 from modules.timeline_colors import booking_color
+
+
+# Embed the fonts shipped with ReportLab: identical Danish glyphs on server,
+# desktop and printer, without relying on system font substitution.
+_FONT_DIR = Path(reportlab.__file__).parent / "fonts"
+for _name, _file in (("CalendarSans", "Vera.ttf"), ("CalendarBold", "VeraBd.ttf"),
+                     ("CalendarItalic", "VeraIt.ttf")):
+    registerFont(TTFont(_name, str(_FONT_DIR / _file)))
 
 
 WIDTH, HEIGHT = landscape(A4)
@@ -27,7 +39,7 @@ def _text(value):
     return "" if value is None or pd.isna(value) else str(value)
 
 
-def _fit(text, width, font="Helvetica", size=9):
+def _fit(text, width, font="CalendarSans", size=9):
     if stringWidth(text, font, size) <= width:
         return text
     while text and stringWidth(text + "...", font, size) > width:
@@ -54,7 +66,7 @@ class _CalendarCanvas(canvas.Canvas):
         for state in self.saved_pages:
             self.__dict__.update(state)
             self.setFillColor(colors.HexColor("#475569"))
-            self.setFont("Helvetica", 8)
+            self.setFont("CalendarSans", 8)
             self.drawString(LEFT, 23, "Kun gemte ophold. Afrejsedagen er ledig. PVT har intet bookingnummer.")
             self.drawRightString(WIDTH - RIGHT, 23, f"Side {self._pageNumber} af {total}")
             super().showPage()
@@ -63,13 +75,13 @@ class _CalendarCanvas(canvas.Canvas):
 
 def _header(pdf, season, timestamp, start=None, end=None, continuation=False):
     pdf.setFillColor(colors.HexColor("#334155"))
-    pdf.setFont("Helvetica-Bold", 9)
+    pdf.setFont("CalendarBold", 9)
     pdf.drawString(LEFT, HEIGHT - 30, "HAMMERKNUDEN SOMMERPENSION")
-    pdf.setFont("Helvetica", 9)
+    pdf.setFont("CalendarSans", 9)
     pdf.drawRightString(WIDTH - RIGHT, HEIGHT - 30, f"Udskrevet {timestamp}")
-    pdf.setFont("Helvetica-Bold", 21)
+    pdf.setFont("CalendarBold", 21)
     pdf.drawString(LEFT, HEIGHT - 58, f"Sæsonkalender {season}")
-    pdf.setFont("Helvetica", 11)
+    pdf.setFont("CalendarSans", 11)
     if start is not None:
         title = f"{start:%d-%m-%Y} til {(end - pd.Timedelta(days=1)):%d-%m-%Y}"
         pdf.drawString(LEFT, HEIGHT - 79, title + (" - fortsat" if continuation else ""))
@@ -80,7 +92,7 @@ def _header(pdf, season, timestamp, start=None, end=None, continuation=False):
         pdf.setFillColor(colors.HexColor(colour))
         pdf.rect(x, HEIGHT - 77, 9, 9, fill=1, stroke=0)
         pdf.setFillColor(colors.HexColor("#334155"))
-        pdf.setFont("Helvetica", 9)
+        pdf.setFont("CalendarSans", 9)
         pdf.drawString(x + 13, HEIGHT - 76, label)
 
 
@@ -116,11 +128,11 @@ def _key_pages(pdf, entries, bottom, season, timestamp, start, end):
     column_width = (WIDTH - LEFT - RIGHT - 24) / 2
     lines = []
     for entry in entries:
-        for line in simpleSplit(entry, "Helvetica", 9, column_width):
+        for line in simpleSplit(entry, "CalendarSans", 9, column_width):
             # Also wrap an unusually long unbroken word; never clip or loop.
-            while stringWidth(line, "Helvetica", 9) > column_width:
+            while stringWidth(line, "CalendarSans", 9) > column_width:
                 cut = len(line)
-                while stringWidth(line[:cut], "Helvetica", 9) > column_width:
+                while stringWidth(line[:cut], "CalendarSans", 9) > column_width:
                     cut -= 1
                 lines.append(line[:cut])
                 line = line[cut:]
@@ -132,9 +144,9 @@ def _key_pages(pdf, entries, bottom, season, timestamp, start, end):
             _header(pdf, season, timestamp, start, end, continuation=True)
             bottom = GRID_TOP + 10
         pdf.setFillColor(colors.HexColor("#334155"))
-        pdf.setFont("Helvetica-Bold", 9)
+        pdf.setFont("CalendarBold", 9)
         pdf.drawString(LEFT, bottom, "Bookingnøgler og events" if first else "Bookingnøgler og events - fortsat")
-        pdf.setFont("Helvetica", 9)
+        pdf.setFont("CalendarSans", 9)
         for column in range(2):
             y = bottom - 16
             while lines and y >= 55:
@@ -143,7 +155,7 @@ def _key_pages(pdf, entries, bottom, season, timestamp, start, end):
                     pdf.drawString(LEFT + column * (column_width + 24), y, line)
                 y -= 12 if line else 5
         if lines:
-            pdf.setFont("Helvetica-Oblique", 8)
+            pdf.setFont("CalendarItalic", 8)
             pdf.drawString(LEFT, 40, "Bookingnøgler og events fortsætter på næste side.")
         pdf.showPage()
         first = False
@@ -171,7 +183,7 @@ def create_calendar_pdf(bookings, events, season, *, generated_at=None):
     pdf.setCreator("Hammerknuden Portal")
     if rows.empty:
         _header(pdf, season, timestamp)
-        pdf.setFont("Helvetica", 13)
+        pdf.setFont("CalendarSans", 13)
         pdf.drawString(LEFT, HEIGHT - 125, "Ingen gemte ophold i den valgte sæson.")
         pdf.showPage()
         pdf.save()
@@ -204,10 +216,10 @@ def create_calendar_pdf(bookings, events, season, *, generated_at=None):
                     pdf.setFillColor(colors.HexColor("#e2e8f0"))
                     pdf.rect(x, grid_bottom, DAY_WIDTH, GRID_TOP - grid_bottom, fill=1, stroke=0)
                 pdf.setFillColor(colors.HexColor("#334155"))
-                pdf.setFont("Helvetica-Bold", 9)
+                pdf.setFont("CalendarBold", 9)
                 pdf.drawCentredString(x + DAY_WIDTH / 2, GRID_TOP + 7, str(current.day))
                 if current.weekday() == 0:
-                    pdf.setFont("Helvetica-Bold", 8)
+                    pdf.setFont("CalendarBold", 8)
                     pdf.drawString(x + 3, GRID_TOP + 25,
                                    f"Uge {current.isocalendar().week} / {current.month:02d}")
                 pdf.setStrokeColor(colors.HexColor("#cbd5e1"))
@@ -221,7 +233,7 @@ def create_calendar_pdf(bookings, events, season, *, generated_at=None):
             keys, y = [], GRID_TOP
             for label, lanes, row_height in group:
                 pdf.setFillColor(colors.HexColor("#334155"))
-                pdf.setFont("Helvetica-Bold", 9)
+                pdf.setFont("CalendarBold", 9)
                 pdf.drawString(LEFT, y - 22, label)
                 for lane_index, lane in enumerate(lanes):
                     top = y - 5 - lane_index * 29
@@ -235,7 +247,7 @@ def create_calendar_pdf(bookings, events, season, *, generated_at=None):
                         private = _text(row.get("web")).lower() == "pvt"
                         label_text = "PVT" if private else _number(row.get("booking_number"))
                         name = _text(row.get("navn"))
-                        if stringWidth(label_text, "Helvetica-Bold", 10) > width - 5:
+                        if stringWidth(label_text, "CalendarBold", 9) > width - 5:
                             key = chr(65 + len(keys) // 26) + chr(65 + len(keys) % 26)
                             keys.append(f"{key}: {label_text} | Vær. {int(row['room_number'])} | "
                                         f"{row['checkin_date']:%d-%m} til {row['checkout_date']:%d-%m} | {name}")
@@ -244,12 +256,12 @@ def create_calendar_pdf(bookings, events, season, *, generated_at=None):
                         pdf.setFillColor(colour)
                         pdf.roundRect(x, top - 24, width, 24, 2, fill=1, stroke=0)
                         pdf.setFillColor(colors.HexColor("#422006") if private else colors.white)
-                        pdf.setFont("Helvetica-Bold", 10)
+                        pdf.setFont("CalendarBold", 9)
                         pdf.drawString(x + 3, top - 10, label_text)
-                        pdf.setFont("Helvetica", 8)
+                        pdf.setFont("CalendarSans", 8)
                         pdf.drawString(x + 3, top - 20, _fit(name, width - 6, size=8))
                         pdf.setFillColor(colors.HexColor("#334155"))
-                        pdf.setFont("Helvetica-Bold", 8)
+                        pdf.setFont("CalendarBold", 8)
                         if row["checkin_date"] < left:
                             pdf.drawString(x - 6, top - 15, "<")
                         if row["checkout_date"] > right:
