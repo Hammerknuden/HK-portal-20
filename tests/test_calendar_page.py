@@ -145,6 +145,18 @@ class CalendarPageTests(unittest.TestCase):
         self.client.table.return_value.insert.assert_not_called()
         self.client.table.return_value.update.assert_not_called()
 
+    def test_season_pdf_can_be_downloaded_without_writing_bookings(self):
+        app = self.clean_app()
+        next(button for button in app.button if button.label == "Opret sæson-PDF").click().run(timeout=30)
+        self.assertFalse(app.exception)
+        self.assertEqual(len(app.get("download_button")), 1)
+        self.client.table.return_value.update.assert_not_called()
+        self.client.table.return_value.insert.assert_not_called()
+
+    def test_season_pdf_is_disabled_while_moves_are_unsaved(self):
+        app = self.app()
+        self.assertTrue(next(button for button in app.button if button.label == "Opret sæson-PDF").disabled)
+
     def test_private_form_defaults_to_room_six_without_booking_number(self):
         app = self.clean_app()
         room = next(item for item in app.selectbox if item.label == "Værelse")

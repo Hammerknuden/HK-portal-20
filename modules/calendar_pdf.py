@@ -52,6 +52,13 @@ def _number(value):
     return text[:-2] if text.endswith(".0") else text
 
 
+def _event_colour(value):
+    try:
+        return colors.toColor(_text(value) or "#64748b")
+    except ValueError:
+        return colors.HexColor("#64748b")
+
+
 class _CalendarCanvas(canvas.Canvas):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -128,16 +135,20 @@ def _key_pages(pdf, entries, bottom, season, timestamp, start, end):
     column_width = (WIDTH - LEFT - RIGHT - 24) / 2
     lines = []
     for entry in entries:
-        for line in simpleSplit(entry, "CalendarSans", 9, column_width):
+        text, colour = entry if isinstance(entry, tuple) else (entry, None)
+        first_line = True
+        for line in simpleSplit(text, "CalendarSans", 9, column_width - 12):
             # Also wrap an unusually long unbroken word; never clip or loop.
-            while stringWidth(line, "CalendarSans", 9) > column_width:
+            while stringWidth(line, "CalendarSans", 9) > column_width - 12:
                 cut = len(line)
-                while stringWidth(line[:cut], "CalendarSans", 9) > column_width:
+                while stringWidth(line[:cut], "CalendarSans", 9) > column_width - 12:
                     cut -= 1
-                lines.append(line[:cut])
+                lines.append((line[:cut], colour if first_line else None))
+                first_line = False
                 line = line[cut:]
-            lines.append(line)
-        lines.append("")
+            lines.append((line, colour if first_line else None))
+            first_line = False
+        lines.append(("", None))
     first = True
     while lines:
         if not first:
@@ -150,9 +161,14 @@ def _key_pages(pdf, entries, bottom, season, timestamp, start, end):
         for column in range(2):
             y = bottom - 16
             while lines and y >= 55:
-                line = lines.pop(0)
+                line, colour = lines.pop(0)
                 if line:
-                    pdf.drawString(LEFT + column * (column_width + 24), y, line)
+                    x = LEFT + column * (column_width + 24)
+                    if colour is not None:
+                        pdf.setFillColor(colour)
+                        pdf.rect(x, y - 1, 8, 8, fill=1, stroke=0)
+                    pdf.setFillColor(colors.HexColor("#334155"))
+                    pdf.drawString(x + 12, y, line)
                 y -= 12 if line else 5
         if lines:
             pdf.setFont("CalendarItalic", 8)
@@ -202,7 +218,14 @@ def create_calendar_pdf(bookings, events, season, *, generated_at=None):
             begin = pd.to_datetime(event.get("start_date"), errors="coerce")
             finish = pd.to_datetime(event.get("end_date"), errors="coerce")
             if pd.notna(begin) and pd.notna(finish) and begin < end and finish >= start and finish >= begin:
-                event_rows.append((begin, finish, _text(event.get("event"))))
+                try:
+                    opacity = float(event.get("opacity", 0.10))
+                except (TypeError, ValueError):
+                    opacity = 0.10
+                if pd.isna(opacity):
+                    opacity = 0.10
+                event_rows.append((begin, finish, _text(event.get("event")),
+                                   _event_colour(event.get("color")), max(0, min(1, opacity))))
         for part, group in enumerate(_groups(visible)):
             _header(pdf, season, timestamp, start, end, continuation=part > 0)
             grid_bottom = GRID_TOP - sum(item[2] for item in group)
@@ -217,19 +240,26 @@ def create_calendar_pdf(bookings, events, season, *, generated_at=None):
                     pdf.rect(x, grid_bottom, DAY_WIDTH, GRID_TOP - grid_bottom, fill=1, stroke=0)
                 pdf.setFillColor(colors.HexColor("#334155"))
                 pdf.setFont("CalendarBold", 9)
-                pdf.drawCentredString(x + DAY_WIDTH / 2, GRID_TOP + 7, str(current.day))
+                pdf.drawCentredString(x, GRID_TOP + 7, str(current.day))
                 if current.weekday() == 0:
                     pdf.setFont("CalendarBold", 8)
                     pdf.drawString(x + 3, GRID_TOP + 25,
                                    f"Uge {current.isocalendar().week} / {current.month:02d}")
-                pdf.setStrokeColor(colors.HexColor("#cbd5e1"))
-                pdf.setLineWidth(0.7 if current.weekday() == 0 else 0.25)
-                pdf.line(x, GRID_TOP, x, grid_bottom)
-            for begin, finish, _ in event_rows:
+            pdf.drawCentredString(GRID_LEFT + GRID_WIDTH, GRID_TOP + 7, str(end.day))
+            for begin, finish, _, colour, opacity in event_rows:
                 x1 = GRID_LEFT + max(0, (begin - start).days) * DAY_WIDTH
                 x2 = GRID_LEFT + min(28, (finish - start).days + 1) * DAY_WIDTH
-                pdf.setFillColor(colors.HexColor("#fef3c7"))
+                pdf.setFillColor(colors.Color(*(1 - opacity + channel * opacity
+                                               for channel in (colour.red, colour.green, colour.blue))))
+                pdf.rect(x1, grid_bottom, x2 - x1, GRID_TOP - grid_bottom, fill=1, stroke=0)
+                pdf.setFillColor(colour)
                 pdf.rect(x1, GRID_TOP - 3, x2 - x1, 3, fill=1, stroke=0)
+            # Keep date boundaries sharp over event shading.
+            for day in range(29):
+                x = GRID_LEFT + day * DAY_WIDTH
+                pdf.setStrokeColor(colors.HexColor("#cbd5e1"))
+                pdf.setLineWidth(0.7 if day % 7 == 0 else 0.25)
+                pdf.line(x, GRID_TOP, x, grid_bottom)
             keys, y = [], GRID_TOP
             for label, lanes, row_height in group:
                 pdf.setFillColor(colors.HexColor("#334155"))
@@ -242,8 +272,8 @@ def create_calendar_pdf(bookings, events, season, *, generated_at=None):
                         right = min(row["checkout_date"], end, pd.Timestamp(season + 1, 1, 1))
                         if left >= right:
                             continue
-                        x = GRID_LEFT + (left - start).days * DAY_WIDTH + 1
-                        width = (right - left).days * DAY_WIDTH - 2
+                        x = GRID_LEFT + (left - start).days * DAY_WIDTH
+                        width = (right - left).days * DAY_WIDTH
                         private = _text(row.get("web")).lower() == "pvt"
                         label_text = "PVT" if private else _number(row.get("booking_number"))
                         name = _text(row.get("navn"))
@@ -254,7 +284,9 @@ def create_calendar_pdf(bookings, events, season, *, generated_at=None):
                             label_text = key
                         colour = colors.HexColor(booking_color(row.get("booking_number"), row.get("web"), row.get("movable", True)))
                         pdf.setFillColor(colour)
-                        pdf.roundRect(x, top - 24, width, 24, 2, fill=1, stroke=0)
+                        pdf.setStrokeColor(colors.HexColor("#334155"))
+                        pdf.setLineWidth(0.35)
+                        pdf.rect(x, top - 24, width, 24, fill=1, stroke=1)
                         pdf.setFillColor(colors.HexColor("#422006") if private else colors.white)
                         pdf.setFont("CalendarBold", 9)
                         pdf.drawString(x + 3, top - 10, label_text)
@@ -272,7 +304,8 @@ def create_calendar_pdf(bookings, events, season, *, generated_at=None):
                 pdf.line(LEFT, y, WIDTH - RIGHT, y)
             pdf.setStrokeColor(colors.HexColor("#64748b"))
             pdf.rect(GRID_LEFT, grid_bottom, GRID_WIDTH, GRID_TOP - grid_bottom, fill=0, stroke=1)
-            keys.extend(f"Event {begin:%d-%m} til {finish:%d-%m}: {title}" for begin, finish, title in event_rows)
+            keys.extend((f"Event {begin:%d-%m} til {finish:%d-%m}: {title}", colour)
+                        for begin, finish, title, colour, _ in event_rows)
             if keys:
                 _key_pages(pdf, keys, grid_bottom - 23, season, timestamp, start, end)
             else:

@@ -3,8 +3,10 @@ from io import BytesIO
 
 import pandas as pd
 from pypdf import PdfReader
+import pytest
 
 from modules.calendar_pdf import create_calendar_pdf
+from modules.calendar_pdf import GRID_LEFT, DAY_WIDTH
 
 
 def rows():
@@ -72,3 +74,33 @@ def test_events_and_year_boundary_stays_are_included():
     reader = PdfReader(BytesIO(create_calendar_pdf(data, events, 2027)))
     text = "\n".join(page.extract_text() for page in reader.pages)
     assert "145" in text and "Nytårskoncert" in text
+
+
+def test_arrival_departure_and_date_labels_share_grid_boundaries():
+    reader = PdfReader(BytesIO(create_calendar_pdf(rows().iloc[:1], pd.DataFrame(), 2027)))
+    operations = reader.pages[0].get_contents().operations
+    bars = [args for args, operator in operations if operator == b"re" and float(args[3]) == 24]
+    assert len(bars) == 1
+    # Window starts Monday 31 May; 1 June to 5 June spans exactly four nights.
+    assert float(bars[0][0]) == pytest.approx(GRID_LEFT + DAY_WIDTH, abs=0.0001)
+    assert float(bars[0][2]) == pytest.approx(4 * DAY_WIDTH, abs=0.0001)
+    dates = {}
+    def collect(text, cm, tm, font, size):
+        if text.strip() in ("1", "5"):
+            dates[text.strip()] = tm[4]
+    reader.pages[0].extract_text(visitor_text=collect)
+    assert dates["1"] + 3 < GRID_LEFT + DAY_WIDTH  # centred above the line, not the day cell
+    assert dates["5"] + 3 < GRID_LEFT + 5 * DAY_WIDTH
+
+
+def test_event_colour_and_text_are_printed_together():
+    events = pd.DataFrame([dict(event="Sommerfestival", start_date="2027-06-02",
+                                end_date="2027-06-04", color="#ff00aa", opacity=0.2)])
+    reader = PdfReader(BytesIO(create_calendar_pdf(rows().iloc[:1], events, 2027)))
+    text = "\n".join(page.extract_text() for page in reader.pages)
+    assert "Sommerfestival" in text and "02-06 til 04-06" in text
+    fill_colours = [list(map(float, args)) for page in reader.pages
+                    for args, operator in page.get_contents().operations if operator == b"rg"]
+    assert any(colour == pytest.approx([1, 0, 170 / 255], abs=0.00001) for colour in fill_colours)
+    assert any(colour == pytest.approx([1, 0.8, 0.8 + (170 / 255) * 0.2], abs=0.00001)
+               for colour in fill_colours)
