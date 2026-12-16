@@ -37,11 +37,14 @@ Andre skriveendpoints og RPC'er er fortsat blokeret. De installerede RLS-politik
 håndhæver databaseadgangen separat. Ingen nye Secrets er nødvendige.
 Gamle ENABLE_BOOKING-testindstillinger skal fortsat være false.
 
-Oprettelse fra Booking har knappen Opret booking, uafhængigt af mailafsendelse.
+Oprettelse fra Booking sker via send data fil: booking gemmes og genlæses før
+backupmailen sendes. Den separate Opret booking-knap er fjernet.
 Det eksisterende formularformat anvendes, inklusive room_number=7; værelse kan
 ændres bagefter. Der foretages duplicate-check og genlæsning af den nye række.
 Duplicate-check er ikke en atomisk reservation af bookingnummer: undgå samtidig
 oprettelse med samme nummer, da flerværelsesbookinger legitimt deler nummer.
+Genafsendelse af datamail genbruger én række med samme oplysninger uden INSERT.
+Værelse og lås bevares; andre ændringer kræver bookingredigering.
 
 Slet-knapper på Booking og Timeline kræver administrator, også i legacy.
 Almindelige brugere annullerer med web=cansl. Øvrigt legacy-flow bevares.

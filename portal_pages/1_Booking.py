@@ -879,43 +879,7 @@ else:
     else:
         to_addr = [admin_email]
     #to_addr = "finnjorg@mail.dk"
-    from portal_access import uses_supabase_auth
-    if uses_supabase_auth():
-        st.info("Gem booking med Opret booking. Mailknapperne nedenfor sender kun mail og opretter ikke en booking.")
-        if st.button("Opret booking"):
-            from modules.booking_write import create_booking
-            try:
-                payload = {
-            "booking_number": booking_number,
-            "navn": name,
-            "familie_navn": fam_name.strip(),
-            "checkin_date": checkin_date.isoformat(),
-            "checkout_date": checkout_date.isoformat(),
-            "booking_date": now.isoformat(),
-            "nation": nationalitet,
-            "web": web,
-            "ankomst": ankomst,
-            "bed": seng,
-            "rabat": procent,
-            "numb_rooms": num_rooms,
-            "numb_guests": num_guests,
-            "email": email_address,
-            "telefon": telefon,
-            "spouse": spouse,
-            "enkelt": single_room,
-            "morgenmad": BF,
-            "breakfast_discount_exempt": breakfast_rabat,
-            "pris": pristotal,
-            "known": known,
-            "comments": comments,
-            "room_number": 7,
-            "season": int(year),
-            "movable": True
-        }
-                new_id = create_booking(supabase, payload)
-                st.success(f"Booking oprettet og genlæst. ID: {new_id}.")
-            except Exception as error:
-                st.error(f"Oprettelse ikke bekræftet: {error}")
+    st.info("Send data fil gemmer bookingen i Supabase på Temporary og sender backupmailen.")
     if is_restore_test():
         confirmation_password = ""
         st.info("TEST: Mailfunktioner kan afprøves uden mailkodeord. Ingen mails sendes.")
@@ -953,11 +917,10 @@ else:
     send_data = st.button("send data fil")
     #send_data = st.checkbox("Data - mail til admin")
     additional_mail = st.checkbox("fleksibel mail address  ")
-    if send_data:
-        to_addr_1 = admin_email
-    if send_data and additional_mail:
+    to_addr_1 = admin_email
+    if additional_mail:
         add_mail = st.text_input("enter additional mail")
-        to_addr_1 = {admin_email, add_mail}
+        to_addr_1 = [admin_email, add_mail]
 
     if send_data:
 
@@ -966,20 +929,18 @@ else:
         if not str(booking_number or "").strip():
             missing_fields.append("booking nummer")
 
-        #if not name:
-        #    missing_fields.append("navn")
-
-        #if not checkin_date:
-        #    missing_fields.append("check-in dato")
-
-        #if not checkout_date:
-        #    missing_fields.append("check-out dato")
-
         if missing_fields:
             st.warning(
                 "Check data - mangler: "
                 + ", ".join(missing_fields)
             )
+            st.stop()
+
+        if not is_restore_test() and not str(confirmation_password or "").strip():
+            st.warning("Udfyld mailkodeord før send data fil. Ingen booking er gemt.")
+            st.stop()
+        if additional_mail and not str(add_mail or "").strip():
+            st.warning("Udfyld den ekstra mailadresse eller fjern fluebenet.")
             st.stop()
 
         try:
@@ -1008,37 +969,13 @@ else:
                 comments=comments
             )
 
-            send_data_email(
-                to_addr_1,
-                confirmation_password,
-                booking_number,
-                name,
-                checkin_date,
-                checkout_date,
-                num_rooms,
-                now,
-                nationalitet,
-                web,
-                ankomst,
-                seng,
-                procent,
-                num_guests,
-                email_address,
-                telefon,
-                formatted_pristotal,
-                excel_file
-            )
-
-            st.success("TEST: Data mail simuleret — ingen mail sendt" if is_restore_test() else "Data mail sendt")
-
-
         except Exception:
-            st.error("Datafil/mail kunne ikke bekræftes. En allerede gemt booking bevares. Kontrollér modtagelsen før genafsendelse.")
+            st.error("Datafilen kunne ikke dannes. Ingen booking er gemt, og ingen datamail er sendt.")
             st.stop()
 
-        if not uses_supabase_auth():
-            # Gem booking i Supabase
-            supabase.table("hk_dtb").insert({
+        from modules.booking_write import create_booking
+        try:
+            payload = {
                 "booking_number": booking_number,
                 "navn": name,
                 "familie_navn": fam_name.strip(),
@@ -1064,9 +1001,42 @@ else:
                 "room_number": 7,
                 "season": int(year),
                 "movable": True
-            }).execute()
+            }
+            new_id = create_booking(supabase, payload, reuse_existing=True)
+        except Exception as error:
+            st.error(f"Bookingen kunne ikke bekræftes i Supabase: {error}. Ingen datamail er sendt.")
+            st.stop()
+        st.success(f"Booking gemt eller genlæst i Supabase. ID: {new_id}. Se placeringen i Kalender.")
 
-            st.success("Booking gemt i Supabase")
+        try:
+            send_data_email(
+                to_addr_1,
+                confirmation_password,
+                booking_number,
+                name,
+                checkin_date,
+                checkout_date,
+                num_rooms,
+                now,
+                nationalitet,
+                web,
+                ankomst,
+                seng,
+                procent,
+                num_guests,
+                email_address,
+                telefon,
+                formatted_pristotal,
+                excel_file
+            )
+
+            st.success("TEST: Data mail simuleret — ingen mail sendt" if is_restore_test() else "Data mail sendt")
+
+
+        except Exception:
+            st.error("Bookingen er gemt i Supabase, men datamail kunne ikke bekræftes. Kontrollér mailkodeord og modtagelse. Du kan prøve send data fil igen uden at oprette en ny booking.")
+            st.stop()
+
     else:
         st.markdown("Data mail ikke sendt")
 
