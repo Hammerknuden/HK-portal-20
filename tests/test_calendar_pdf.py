@@ -6,7 +6,7 @@ from pypdf import PdfReader
 import pytest
 
 from modules.calendar_pdf import create_calendar_pdf
-from modules.calendar_pdf import GRID_LEFT, DAY_WIDTH
+from modules.calendar_pdf import GRID_LEFT, DAY_WIDTH, GRID_TOP
 
 
 def rows():
@@ -104,3 +104,19 @@ def test_event_colour_and_text_are_printed_together():
     assert any(colour == pytest.approx([1, 0, 170 / 255], abs=0.00001) for colour in fill_colours)
     assert any(colour == pytest.approx([1, 0.8, 0.8 + (170 / 255) * 0.2], abs=0.00001)
                for colour in fill_colours)
+
+
+def test_event_names_are_inside_their_periods_without_overlapping_bookings():
+    events = pd.DataFrame([
+        dict(event="Folkemøde", start_date="2027-06-02", end_date="2027-06-04", color="orange"),
+        dict(event="Sommerfest", start_date="2027-06-03", end_date="2027-06-05", color="pink"),
+    ])
+    reader = PdfReader(BytesIO(create_calendar_pdf(rows().iloc[:1], events, 2027)))
+    positions = {}
+    def collect(text, cm, tm, font, size):
+        if text.strip() in ("Folkemøde", "Sommerfest", "145"):
+            positions[text.strip()] = (tm[4], tm[5])
+    reader.pages[0].extract_text(visitor_text=collect)
+    assert positions["Folkemøde"][0] == pytest.approx(GRID_LEFT + 2 * DAY_WIDTH + 3, abs=0.0001)
+    assert positions["Sommerfest"][0] == pytest.approx(GRID_LEFT + 3 * DAY_WIDTH + 3, abs=0.0001)
+    assert GRID_TOP > positions["Folkemøde"][1] > positions["Sommerfest"][1] > positions["145"][1]

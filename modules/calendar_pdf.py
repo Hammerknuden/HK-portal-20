@@ -114,20 +114,51 @@ def _lanes(rows):
     return lanes or [[]]
 
 
-def _groups(rows):
+def _groups(rows, max_height=MAX_GRID_HEIGHT):
     pages, page, height = [], [], 0
     for room, label in ROOMS.items():
         lanes = _lanes(rows[rows.room_number == room])
-        chunks = [lanes[index:index + 9] for index in range(0, len(lanes), 9)]
+        lane_count = max(1, min(9, int((max_height - 6) // 29)))
+        chunks = [lanes[index:index + lane_count] for index in range(0, len(lanes), lane_count)]
         for index, chunk in enumerate(chunks):
             row_height = max(38, len(chunk) * 29 + 6)
-            if page and height + row_height > MAX_GRID_HEIGHT:
+            if page and height + row_height > max_height:
                 pages.append(page)
                 page, height = [], 0
             title = label if len(chunks) == 1 else f"{label} ({index + 1}/{len(chunks)})"
             page.append((title, chunk, row_height))
             height += row_height
     return [*pages, page] if page else pages
+
+
+def _event_labels(events, start):
+    """Place names inside the coloured periods, in a band above the rooms."""
+    labels, lanes = [], []
+    for begin, finish, title, colour, _ in sorted(events, key=lambda event: event[0]):
+        x1 = GRID_LEFT + max(0, (begin - start).days) * DAY_WIDTH
+        x2 = GRID_LEFT + min(28, (finish - start).days + 1) * DAY_WIDTH
+        width = x2 - x1 - 6
+        lines, line = [], ""
+        # Character wrapping also handles a long event name in a one-day area.
+        for character in title or "Event":
+            if line and stringWidth(line + character, "CalendarBold", 8) > width:
+                lines.append(line.strip())
+                line = ""
+            line += character
+        if line:
+            lines.append(line.strip())
+        if len(lines) > 4:
+            lines = [*lines[:3], _fit("".join(lines[3:]), width, "CalendarBold", 8)]
+        lane = next((index for index, value in enumerate(lanes) if value[0] <= x1), len(lanes))
+        height = len(lines) * 10 + 7
+        if lane == len(lanes):
+            lanes.append([x2, height])
+        else:
+            lanes[lane] = [x2, max(lanes[lane][1], height)]
+        labels.append((x1, x2, lines, colour, lane))
+    band = min(180, sum(value[1] for value in lanes) + 5) if lanes else 0
+    offsets = [sum(value[1] for value in lanes[:index]) for index in range(len(lanes))]
+    return labels, offsets, band
 
 
 def _key_pages(pdf, entries, bottom, season, timestamp, start, end):
@@ -226,9 +257,11 @@ def create_calendar_pdf(bookings, events, season, *, generated_at=None):
                     opacity = 0.10
                 event_rows.append((begin, finish, _text(event.get("event")),
                                    _event_colour(event.get("color")), max(0, min(1, opacity))))
-        for part, group in enumerate(_groups(visible)):
+        event_labels, event_offsets, event_band = _event_labels(event_rows, start)
+        for part, group in enumerate(_groups(visible, MAX_GRID_HEIGHT - event_band)):
             _header(pdf, season, timestamp, start, end, continuation=part > 0)
-            grid_bottom = GRID_TOP - sum(item[2] for item in group)
+            room_top = GRID_TOP - event_band
+            grid_bottom = room_top - sum(item[2] for item in group)
             for day in range(28):
                 current = start + pd.Timedelta(days=day)
                 x = GRID_LEFT + day * DAY_WIDTH
@@ -260,7 +293,28 @@ def create_calendar_pdf(bookings, events, season, *, generated_at=None):
                 pdf.setStrokeColor(colors.HexColor("#cbd5e1"))
                 pdf.setLineWidth(0.7 if day % 7 == 0 else 0.25)
                 pdf.line(x, GRID_TOP, x, grid_bottom)
-            keys, y = [], GRID_TOP
+            if event_band:
+                pdf.setFillColor(colors.HexColor("#334155"))
+                pdf.setFont("CalendarBold", 9)
+                pdf.drawString(LEFT, GRID_TOP - 16, "Events")
+                for x1, x2, lines, colour, lane in event_labels:
+                    offset = event_offsets[lane]
+                    height = len(lines) * 10 + 5
+                    if offset + height > event_band:
+                        continue  # Full names are also retained in the event key below.
+                    top = GRID_TOP - 3 - offset
+                    pdf.setFillColor(colors.Color(*(0.84 + channel * 0.16 for channel in
+                                                   (colour.red, colour.green, colour.blue))))
+                    pdf.setStrokeColor(colour)
+                    pdf.setLineWidth(0.5)
+                    pdf.rect(x1, top - height, x2 - x1, height, fill=1, stroke=1)
+                    pdf.setFillColor(colors.HexColor("#334155"))
+                    pdf.setFont("CalendarBold", 8)
+                    for index, line in enumerate(lines):
+                        pdf.drawString(x1 + 3, top - 10 - index * 10, line)
+                pdf.setStrokeColor(colors.HexColor("#cbd5e1"))
+                pdf.line(LEFT, room_top, WIDTH - RIGHT, room_top)
+            keys, y = [], room_top
             for label, lanes, row_height in group:
                 pdf.setFillColor(colors.HexColor("#334155"))
                 pdf.setFont("CalendarBold", 9)
