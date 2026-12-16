@@ -9,6 +9,9 @@ def _same_backup_data(row, payload):
     for key, expected in payload.items():
         if key in {"room_number", "movable", "booking_date"}:
             continue
+        if key == "breakfast_discount_exempt" and key not in row and expected is False:
+            # Older schemas have the normal breakfast-discount behaviour.
+            continue
         actual = row.get(key)
         if isinstance(expected, bool):
             normalized = str(actual).strip().lower()
@@ -50,7 +53,23 @@ def create_booking(client, payload, *, reuse_existing=False):
             return existing[0]['id']
         raise ValueError('Bookingnummeret findes allerede med andre oplysninger eller flere værelser. '
                          'Brug Rediger booking eller Kalender. Ingen ny booking er oprettet.')
-    rows = client.table('hk_dtb').insert(payload).execute().data or []
+    try:
+        rows = client.table('hk_dtb').insert(payload).execute().data or []
+    except Exception as error:
+        # PGRST204 rejects the request before INSERT. Only this known optional
+        # field can be omitted, and only when its default false was requested.
+        # Never retry uncertain connection errors or silently drop a true flag.
+        missing_breakfast = (str(getattr(error, 'code', '')) == 'PGRST204'
+                             and 'breakfast_discount_exempt' in str(error)
+                             and 'hk_dtb' in str(error))
+        if not missing_breakfast or 'breakfast_discount_exempt' not in payload:
+            raise
+        if payload['breakfast_discount_exempt'] is not False:
+            raise ValueError('Databasen mangler feltet til morgenmad uden rabat. '
+                             'Kør SQL-opdateringen 20261216_booking_breakfast_column.sql '
+                             'før denne booking gemmes. Rabatvalget er ikke ændret.') from error
+        payload.pop('breakfast_discount_exempt')
+        rows = client.table('hk_dtb').insert(payload).execute().data or []
     if len(rows) != 1 or rows[0].get('id') is None:
         raise ValueError('Oprettelsen kunne ikke bekræftes. Kontrollér oversigten før nyt forsøg.')
     row_id = rows[0]['id']

@@ -67,3 +67,48 @@ class CreateBookingTests(unittest.TestCase):
             create_booking(client,payload,reuse_existing=True)
         self.assertEqual(create_booking(client,payload,reuse_existing=True),221)
         q.insert.assert_called_once()
+
+    def test_missing_optional_breakfast_column_only_retries_default_false(self):
+        payload=dict(booking_number='302',season=2027,navn='Anne',breakfast_discount_exempt=False,
+                     checkin_date='2027-06-01',checkout_date='2027-06-05')
+        row=dict(payload,id=221,booking_number=302)
+        row.pop('breakfast_discount_exempt')
+        missing=RuntimeError("Could not find the 'breakfast_discount_exempt' column of 'hk_dtb'")
+        missing.code='PGRST204'
+        for flag in (False,True):
+            client=Mock(); q=client.table.return_value
+            for method in ('select','eq','limit','insert'): getattr(q,method).return_value=q
+            q.execute.side_effect=[Mock(data=[]),missing,Mock(data=[row]),Mock(data=[row])]
+            proposed=dict(payload,breakfast_discount_exempt=flag)
+            if flag:
+                with self.assertRaisesRegex(ValueError,'SQL-opdateringen'):
+                    create_booking(client,proposed,reuse_existing=True)
+                self.assertEqual(q.insert.call_count,1)
+            else:
+                self.assertEqual(create_booking(client,proposed,reuse_existing=True),221)
+                self.assertEqual(q.insert.call_count,2)
+                self.assertNotIn('breakfast_discount_exempt',q.insert.call_args.args[0])
+            self.assertIn('breakfast_discount_exempt',proposed)
+
+    def test_backup_retry_on_old_schema_accepts_only_default_breakfast_discount(self):
+        payload=dict(booking_number='302',season=2027,navn='Anne',breakfast_discount_exempt=False,
+                     checkin_date='2027-06-01',checkout_date='2027-06-05')
+        row=dict(payload,id=221,booking_number=302)
+        row.pop('breakfast_discount_exempt')
+        client=Mock(); q=client.table.return_value
+        for method in ('select','eq','limit'): getattr(q,method).return_value=q
+        q.execute.return_value=Mock(data=[row])
+        self.assertEqual(create_booking(client,payload,reuse_existing=True),221)
+        with self.assertRaises(ValueError):
+            create_booking(client,dict(payload,breakfast_discount_exempt=True),reuse_existing=True)
+        q.insert.assert_not_called()
+
+    def test_uncertain_insert_is_not_retried_automatically(self):
+        payload=dict(booking_number='302',season=2027,navn='Anne',breakfast_discount_exempt=False,
+                     checkin_date='2027-06-01',checkout_date='2027-06-05')
+        client=Mock(); q=client.table.return_value
+        for method in ('select','eq','limit','insert'): getattr(q,method).return_value=q
+        q.execute.side_effect=[Mock(data=[]),RuntimeError('connection lost')]
+        with self.assertRaisesRegex(RuntimeError,'connection lost'):
+            create_booking(client,payload,reuse_existing=True)
+        q.insert.assert_called_once()
